@@ -83,7 +83,13 @@ resource "google_container_node_pool" "paradime" {
 
   # Optional per-pool zone pinning (list of zones); null inherits the
   # cluster's zones, matching the upstream main pool.
-  node_locations = try(each.value.node_locations, null)
+  # SINGLE ZONE by default, not the cluster's three (proven on byoc-gcp-dev-2,
+  # 2026-08-21): a regional C4A pool flaps to RUNNING_WITH_ERROR when one
+  # zone's Arm bring-up lags, terraform taints it, and every retry recreates
+  # into the same race — and regional min counts are PER ZONE, tripling the
+  # sandbox's idle Arm footprint. A per-pool node_locations key still
+  # overrides for multi-zone pools.
+  node_locations = try(each.value.node_locations, ["${var.region}-a"])
 
   initial_node_count = try(each.value.min_size, 1)
 
