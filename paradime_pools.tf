@@ -1,39 +1,20 @@
 # -----------------------------------------------------------------------------
-# PARADIME FORK ADDITION — Paradime env node pools.
-#
-# The Paradime app charts HARDCODE node affinities on the `env` label
-# (env=worker-arm / cronjobs-arm / theia-arm / scheduler-arm) with matching
-# env=<value>:NoSchedule taints, and every Paradime image is arm64-only. This
-# file provisions one Arm node pool per env value so those charts can schedule.
-# The topology mirrors the AWS sandbox's `node_pools_json` (single-tenant
-# sizing: SaaS parity is topology, not capacity).
-#
-# Facts verified by hand on a live GKE Standard install (europe-west2):
-#
-#   1. The only Arm machine series available in europe-west2 is C4A (Axion).
-#   2. C4A machines CANNOT use pd-* disks — boot disks must be
-#      hyperdisk-balanced. A pool with the (implicit) pd-balanced default
-#      fails to create.
-#   3. GKE force-adds the taint kubernetes.io/arch=arm64:NoSchedule to Arm
-#      node pools even when custom taints are specified. The app charts carry
-#      a toleration for it. With google provider >= 5.0 the `taint` attribute
-#      only tracks config-declared taints (API-added ones surface in
-#      `effective_taints`), so this causes no perpetual diff.
-#   4. The cronjobs pool went CPU-full at a single node — the autoscaling
-#      ranges below are required, not decorative.
-#
-# The upstream DEFAULT pool ("main", x86) is deliberately untouched: it hosts
-# the multi-arch platform charts.
-#
-# Like the upstream main pool, these pools are regional (location =
-# var.region, no node_locations pinning), so autoscaling counts are PER ZONE.
-# A per-pool optional `node_locations` key can pin zones if a machine series
-# is not available in every zone of the region.
+# PARADIME FORK ADDITION — one Arm node pool per Paradime env label
+# (worker-arm / cronjobs-arm / theia-arm / scheduler-arm). The app charts
+# select on the env label + matching taint, and all Paradime images are
+# arm64-only. The upstream "main" pool (x86, platform charts) is deliberately
+# untouched. Constraints:
+# - C4A is the only Arm machine series available in europe-west2.
+# - C4A cannot use pd-* boot disks; hyperdisk-balanced is required.
+# - GKE force-adds kubernetes.io/arch=arm64:NoSchedule even with custom
+#   taints; provider >= 5.0 tracks only config-declared taints, so no
+#   perpetual diff.
+# - Regional pools' autoscaling min counts are PER ZONE.
 # -----------------------------------------------------------------------------
 
 locals {
-  # Built-in defaults, used when var.node_pools_json is empty. Key = env label
-  # value = node pool name.
+  # Built-in defaults when var.node_pools_json is empty. Key = env label =
+  # pool name.
   paradime_default_node_pools = {
     "worker-arm" = {
       machine_type = "c4a-standard-4"
@@ -61,11 +42,10 @@ locals {
     }
   }
 
-  # See paradime_variables.tf for why this arrives as a JSON string. Both
-  # conditional arms must be strings (decoded once, after selection):
-  # Terraform's conditional requires unifiable types, and an override object
-  # whose entries omit optional keys cannot unify with the fully-populated
-  # default object.
+  # JSON string because Nuon vars cannot express complex types (see
+  # paradime_variables.tf). Both conditional arms must be strings — an
+  # override object with omitted optional keys cannot type-unify with the
+  # full default object, so decode once after selection.
   paradime_node_pools = jsondecode(
     var.node_pools_json != "" ? var.node_pools_json : jsonencode(local.paradime_default_node_pools)
   )
@@ -81,14 +61,9 @@ resource "google_container_node_pool" "paradime" {
   cluster  = google_container_cluster.autopilot.name
   location = var.region
 
-  # Optional per-pool zone pinning (list of zones); null inherits the
-  # cluster's zones, matching the upstream main pool.
-  # SINGLE ZONE by default, not the cluster's three (proven on byoc-gcp-dev-2,
-  # 2026-08-21): a regional C4A pool flaps to RUNNING_WITH_ERROR when one
-  # zone's Arm bring-up lags, terraform taints it, and every retry recreates
-  # into the same race — and regional min counts are PER ZONE, tripling the
-  # sandbox's idle Arm footprint. A per-pool node_locations key still
-  # overrides for multi-zone pools.
+  # Single zone by default: regional min counts are PER ZONE, and a regional
+  # C4A pool flaps RUNNING_WITH_ERROR when one zone's Arm bring-up lags.
+  # A per-pool node_locations key overrides for multi-zone pools.
   node_locations = try(each.value.node_locations, ["${var.region}-a"])
 
   initial_node_count = try(each.value.min_size, 1)
@@ -108,7 +83,7 @@ resource "google_container_node_pool" "paradime" {
     machine_type    = try(each.value.machine_type, "c4a-standard-2")
     service_account = var.gke_node_pool_sa_email
 
-    # Verified fact 2: C4A rejects pd-* boot disks.
+    # C4A rejects pd-* boot disks; hyperdisk-balanced is required.
     disk_type    = try(each.value.disk_type, "hyperdisk-balanced")
     disk_size_gb = try(each.value.disk_size, 50)
 
@@ -129,9 +104,9 @@ resource "google_container_node_pool" "paradime" {
     # The env label is what the app charts' node affinities select on.
     labels = merge(local.default_labels, { env = each.key })
 
-    # Matching containment taint: only workloads that both select the label
-    # and tolerate the taint land here. GKE additionally force-adds
-    # kubernetes.io/arch=arm64:NoSchedule (verified fact 3).
+    # Paired with the env label above: only workloads selecting the label and
+    # tolerating the taint land here. GKE additionally force-adds
+    # kubernetes.io/arch=arm64:NoSchedule.
     taint {
       key    = "env"
       value  = each.key

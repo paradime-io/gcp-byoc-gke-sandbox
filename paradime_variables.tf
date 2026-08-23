@@ -1,11 +1,8 @@
 # -----------------------------------------------------------------------------
 # PARADIME FORK ADDITION — do not edit upstream variables.tf.
-#
-# Nuon delivers every sandbox variable as a STRING through tfvars, so complex
-# inputs cannot be expressed as native Terraform maps/objects. Complex values
-# therefore arrive as a JSON-encoded string and are jsondecode()d inside the
-# module. The AWS sibling fork (paradime-io/aws-byoc-eks-sandbox) uses the
-# same `node_pools_json` pattern for the same reason — keep the two in sync.
+# Nuon vars cannot express complex types, so complex inputs arrive as
+# JSON-encoded strings and are jsondecode()d in-module (same node_pools_json
+# pattern as the AWS sibling fork — keep the two in sync).
 # -----------------------------------------------------------------------------
 
 variable "node_pools_json" {
@@ -22,5 +19,5 @@ variable "node_pools_json" {
 variable "node_disk_size" {
   type        = number
   default     = 50
-  description = "Boot disk size (GB) for the main node pool. GKE's implicit default is 100 GB; 50 GB is a safe floor for the main pool's platform/system pods (~15-25 GB steady state — image-heavy workloads live on the Arm pools, sized in paradime_pools.tf). Raising this later is a one-line change applied as a rolling node replacement (surge upgrade), not a pool recreate; boot disks are stateless so nothing is lost."
+  description = "Boot disk size (GB) for the main node pool (GKE implicit default: 100). Boot disks never auto-expand; raising this applies as a rolling surge node replacement, not a pool recreate."
 }
