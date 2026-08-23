@@ -103,6 +103,7 @@ resource "google_container_node_pool" "main" {
   node_config {
     machine_type    = var.node_machine_type
     service_account = var.gke_node_pool_sa_email
+    disk_size_gb    = var.node_disk_size
 
     # Required for Workload Identity
     workload_metadata_config {
