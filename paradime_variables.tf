@@ -18,3 +18,9 @@ variable "node_pools_json" {
     error_message = "node_pools_json must be empty or a valid JSON object."
   }
 }
+
+variable "node_disk_size" {
+  type        = number
+  default     = 50
+  description = "Boot disk size (GB) for the main node pool. GKE's implicit default is 100 GB; 50 GB is a safe floor for the main pool's platform/system pods (~15-25 GB steady state — image-heavy workloads live on the Arm pools, sized in paradime_pools.tf). Raising this later is a one-line change applied as a rolling node replacement (surge upgrade), not a pool recreate; boot disks are stateless so nothing is lost."
+}
